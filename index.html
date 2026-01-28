@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anchor Chain · Stand v1</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0f172a;color:#e5e7eb;margin:0;padding:18px}
+  .c{max-width:520px;margin:auto}
+  h1{text-align:center;margin:8px 0 14px;font-size:22px;letter-spacing:0.5px}
+  .grid{display:grid;grid-template-columns:1fr;gap:10px}
+  .card{background:#111c36;border:1px solid #243055;border-radius:12px;padding:12px}
+  .vals{text-align:center;padding:10px 0}
+  .big{font-size:44px;font-weight:800}
+  .mid{font-size:24px;color:#a5b4fc;margin-top:6px}
+  .status{text-align:center;font-size:16px;margin-top:10px}
+  .g{color:#22c55e}.y{color:#eab308}.r{color:#ef4444}
+  .btns{display:flex;gap:10px;margin-top:10px}
+  button{flex:1;padding:12px;font-size:18px}
+  label{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#cbd5f5;margin-bottom:6px}
+  .row{display:grid;grid-template-columns:1fr 86px;gap:10px;align-items:center}
+  input[type="range"]{width:100%}
+  input[type="number"]{width:86px;padding:6px;font-size:16px}
+  .mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono","Courier New", monospace;
+        font-size:12px;color:#cbd5e1;white-space:pre-wrap}
+  .tog{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .hint{font-size:12px;color:#94a3b8;line-height:1.35}
+</style>
+</head>
+<body>
+<div class="c">
+  <h1>ANCHOR CHAIN · STAND v1</h1>
+
+  <div class="card vals">
+    <div class="big" id="meters">0.0 м</div>
+    <div class="mid" id="smychki">0.00 смычки</div>
+    <div class="status y" id="status">ОСТАНОВЛЕНО</div>
+  </div>
+
+  <div class="card">
+    <div class="btns">
+      <button onclick="start()">START</button>
+      <button onclick="stop()">STOP</button>
+      <button onclick="resetAll()">СБРОС</button>
+    </div>
+    <div class="hint" style="margin-top:10px">
+      ⚓ На палубе: сначала поставь THRESHOLD повыше (чтобы не накручивало), потом опускай до момента,
+      когда цепные удары начинают считаться сериями.
+    </div>
+  </div>
+
+  <div class="card grid">
+    <!-- STEP -->
+    <div>
+      <label><span>Шаг звена (см)</span><span id="stepLbl">30.0</span></label>
+      <div class="row">
+        <input id="stepR" type="range" min="10" max="60" step="0.5" value="30">
+        <input id="stepN" type="number" min="1" max="200" step="0.1" value="30.0">
+      </div>
+    </div>
+
+    <!-- SMYCHKA -->
+    <div>
+      <label><span>Длина смычки (м)</span><span id="smyLbl">27.5</span></label>
+      <div class="row">
+        <input id="smyR" type="range" min="10" max="50" step="0.1" value="27.5">
+        <input id="smyN" type="number" min="1" max="200" step="0.1" value="27.5">
+      </div>
+    </div>
+
+    <!-- THRESHOLD -->
+    <div>
+      <label><span>THRESHOLD (чувствительность БАМ)</span><span id="thrLbl">1.00</span></label>
+      <div class="row">
+        <input id="thrR" type="range" min="0.2" max="8" step="0.05" value="1.00">
+        <input id="thrN" type="number" min="0" max="50" step="0.01" value="1.00">
+      </div>
+    </div>
+
+    <!-- HOLD-OFF -->
+    <div>
+      <label><span>HOLD-OFF (мин. интервал, мс)</span><span id="holdLbl">60</span></label>
+      <div class="row">
+        <input id="holdR" type="range" min="10" max="600" step="1" value="60">
+        <input id="holdN" type="number" min="0" max="5000" step="1" value="60">
+      </div>
+    </div>
+
+    <!-- ALPHA -->
+    <div>
+      <label><span>ALPHA (фон/инерция)</span><span id="aLbl">0.95</span></label>
+      <div class="row">
+        <input id="aR" type="range" min="0.80" max="0.995" step="0.005" value="0.95">
+        <input id="aN" type="number" min="0" max="1" step="0.001" value="0.950">
+      </div>
+    </div>
+
+    <!-- DEBUG toggle -->
+    <div class="tog">
+      <div>
+        <div style="font-size:13px;color:#cbd5f5">DEBUG</div>
+        <div class="hint">Показывать сырые ax/ay/az и diff</div>
+      </div>
+      <input id="dbg" type="checkbox" checked>
+    </div>
+
+    <div class="mono" id="debug" style="display:block">diag…</div>
+  </div>
+</div>
+
+<script>
+let listening=false;
+let events=0;
+let meters=0;
+
+let avg=0;
+let lastPeakTime=0;
+
+let lastAx=0,lastAy=0,lastAz=0,lastMag=0,lastDiff=0;
+
+function $(id){return document.getElementById(id);}
+function setStatus(t, cls){
+  const el=$("status");
+  el.textContent=t;
+  el.className="status "+cls;
+}
+function updateUI(){
+  $("meters").textContent = meters.toFixed(1) + " м";
+  const smy = parseFloat($("smyN").value || "27.5");
+  $("smychki").textContent = (meters / smy).toFixed(2) + " смычки";
+}
+function updateDebug(note=""){
+  if (!$("dbg").checked) { $("debug").style.display="none"; return; }
+  $("debug").style.display="block";
+  $("debug").textContent =
+    `events=${events}\n`+
+    `ax=${lastAx.toFixed(2)} ay=${lastAy.toFixed(2)} az=${lastAz.toFixed(2)}\n`+
+    `mag=${lastMag.toFixed(2)} avg=${avg.toFixed(2)} diff=${lastDiff.toFixed(2)}\n`+
+    `note=${note}`;
+}
+
+function considerPeak(diff){
+  const thr = parseFloat($("thrN").value || "1.0");
+  const hold = parseInt($("holdN").value || "60", 10);
+  const now = performance.now();
+  const dt = now - lastPeakTime;
+
+  if (diff > thr && dt > hold) {
+    lastPeakTime = now;
+    events++;
+
+    const stepM = parseFloat($("stepN").value || "30") / 100.0;
+    meters += stepM;
+
+    updateUI();
+    setStatus("УДАР ✅", "g");
+
+    // быстро вернуть в "СЛУШАЮ…"
+    setTimeout(()=>{ if(listening) setStatus("СЛУШАЮ…", "y"); }, 120);
+    updateDebug("peak accepted");
+  } else {
+    updateDebug("");
+  }
+}
+
+function onMotion(e){
+  if(!listening) return;
+  const a = e.accelerationIncludingGravity;
+  if(!a) return;
+
+  lastAx = a.x || 0;
+  lastAy = a.y || 0;
+  lastAz = a.z || 0;
+
+  const mag = Math.sqrt(lastAx*lastAx + lastAy*lastAy + lastAz*lastAz);
+  lastMag = mag;
+
+  const alpha = parseFloat($("aN").value || "0.95");
+  avg = alpha * avg + (1 - alpha) * mag;
+
+  const diff = mag - avg;
+  lastDiff = diff;
+
+  // статус при прослушке
+  if (listening) setStatus("СЛУШАЮ…", "y");
+
+  considerPeak(diff);
+}
+
+function start(){
+  if(!window.isSecureContext){
+    setStatus("НУЖЕН HTTPS", "r");
+    return;
+  }
+  if(listening) return;
+  listening=true;
+  window.addEventListener("devicemotion", onMotion, {passive:true});
+  setStatus("СЛУШАЮ…", "y");
+  updateDebug("started");
+}
+
+function stop(){
+  listening=false;
+  window.removeEventListener("devicemotion", onMotion);
+  setStatus("ОСТАНОВЛЕНО", "y");
+  updateDebug("stopped");
+}
+
+function resetAll(){
+  events=0; meters=0; avg=0; lastPeakTime=0;
+  updateUI();
+  setStatus(listening ? "СЛУШАЮ…" : "ОСТАНОВЛЕНО", "y");
+  updateDebug("reset");
+}
+
+// связываем range <-> number
+function bindPair(rId, nId, lblId, fmt){
+  const r=$(rId), n=$(nId), lbl=$(lblId);
+  function syncFromRange(){
+    n.value = r.value;
+    lbl.textContent = fmt ? fmt(parseFloat(r.value)) : r.value;
+    updateUI();
+  }
+  function syncFromNumber(){
+    r.value = n.value;
+    lbl.textContent = fmt ? fmt(parseFloat(n.value)) : n.value;
+    updateUI();
+  }
+  r.addEventListener("input", syncFromRange);
+  n.addEventListener("input", syncFromNumber);
+  syncFromRange();
+}
+
+bindPair("stepR","stepN","stepLbl",(v)=>v.toFixed(1));
+bindPair("smyR","smyN","smyLbl",(v)=>v.toFixed(1));
+bindPair("thrR","thrN","thrLbl",(v)=>v.toFixed(2));
+bindPair("holdR","holdN","holdLbl",(v)=>String(Math.round(v)));
+bindPair("aR","aN","aLbl",(v)=>v.toFixed(3));
+
+updateUI();
+updateDebug("ready");
+</script>
+</body>
+</html>
